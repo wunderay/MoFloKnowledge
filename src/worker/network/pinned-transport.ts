@@ -1,8 +1,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
-import type { Readable } from 'node:stream';
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { Transform, type Readable, type TransformCallback } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate, createInflateRaw } from 'node:zlib';
 import { crawlLimits } from '../../lib/config/crawl-limits';
 import { approveDestination, type Address } from './destination-policy';
 import { assertDocumentScope, normalizeUrl, NetworkPolicyError } from './url-scope';
@@ -31,6 +31,64 @@ export type DestinationApprover = (url: string) => Promise<{
     url: URL;
     addresses: Address[];
 }>;
+/**
+ * "deflate" is meant to be zlib-wrapped (RFC 9110, section 8.4.1.2), but some servers send a raw deflate stream,
+ * which browsers accept too. Reads the first two bytes, then inflates with the matching decoder.
+ */
+class DeflateDecoder extends Transform {
+    private inner: Transform | undefined;
+    private head = Buffer.alloc(0);
+    override _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback) {
+        if (this.inner) {
+            this.inner.write(chunk, () => { callback(); });
+            return;
+        }
+        this.head = Buffer.concat([this.head, chunk]);
+        if (this.head.length < 2) {
+            callback();
+            return;
+        }
+        this.start().write(this.head, () => { callback(); });
+    }
+    override _flush(callback: TransformCallback) {
+        let inner = this.inner;
+        if (!inner) {
+            inner = this.start();
+            if (this.head.length) {
+                inner.write(this.head);
+            }
+        }
+        inner.once('end', () => { callback(); });
+        inner.end();
+    }
+    override _destroy(error: Error | null, callback: (error?: Error | null) => void) {
+        this.inner?.destroy();
+        callback(error);
+    }
+    private start(): Transform {
+        // A zlib header: compression method 8 in the low nibble, and the first two bytes a multiple of 31.
+        const zlib = this.head.length >= 2 && (this.head[0] & 0x0f) === 8 && this.head.readUInt16BE(0) % 31 === 0;
+        const inner = zlib ? createInflate() : createInflateRaw();
+        inner.on('data', (data: Buffer) => { this.push(data); });
+        inner.on('error', (error) => { this.destroy(error); });
+        this.inner = inner;
+        return inner;
+    }
+}
+/** Content codings are case-insensitive (RFC 9110, section 8.4.1) and x-gzip means gzip; undefined = not encoded, null = unsupported. */
+function contentDecoder(header: string | undefined): Transform | null | undefined {
+    const coding = header?.trim().toLowerCase();
+    if (!coding || coding === 'identity') {
+      return undefined;
+    }
+    if (coding === 'gzip' || coding === 'x-gzip') {
+      return createGunzip();
+    }
+    if (coding === 'deflate') {
+      return new DeflateDecoder();
+    }
+    return coding === 'br' ? createBrotliDecompress() : null;
+}
 // Dependency injection is module-local construction, never environment-controlled private-IP allowances.
 export function createPinnedFetcher(approve: DestinationApprover) {
     return async function fetchPinned(input: string, options: FetchOptions = {}): Promise<FetchResult> {
@@ -71,9 +129,8 @@ export function createPinnedFetcher(approve: DestinationApprover) {
                         return;
                     }
                     let decoded: Readable = response;
-                    const encoding = response.headers['content-encoding'];
-                    if (encoding && encoding !== 'identity') {
-                        const decoder = encoding === 'gzip' ? createGunzip() : encoding === 'deflate' ? createInflate() : encoding === 'br' ? createBrotliDecompress() : null;
+                    const decoder = contentDecoder(response.headers['content-encoding']);
+                    if (decoder !== undefined) {
                         if (!decoder) {
                             response.destroy();
                             reject(new NetworkPolicyError('Unsupported response encoding'));
