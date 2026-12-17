@@ -26,7 +26,8 @@ export function parseRobots(text: string): {
     }[] = [];
     let group: typeof groups[number] | undefined;
     let directives = false;
-    for (const raw of text.split(/\r?\n/)) {
+    // Lines may end in CR, LF or CRLF (RFC 9309, section 2.2); a CR-only file must not read as one line.
+    for (const raw of text.split(/\r\n|\r|\n/)) {
         const line = raw.replace(/#.*$/, '').trim();
         const colon = line.indexOf(':');
         if (colon < 0) {
