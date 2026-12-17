@@ -7,6 +7,9 @@ import { crawlLimits } from '../../lib/config/crawl-limits';
 import { approveDestination, type Address } from './destination-policy';
 import { assertDocumentScope, normalizeUrl, NetworkPolicyError } from './url-scope';
 const BOT_USER_AGENT = 'MoFloKnowledgeBot/1.0';
+/** Connection failures that happen before any reply, after which the host's next approved address is tried. */
+const CONNECT_FAILURES = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL']);
+const MAX_ADDRESS_ATTEMPTS = 4;
 export interface FetchResult {
     requestedUrl: string;
     finalUrl: string;
@@ -50,8 +53,7 @@ export function createPinnedFetcher(approve: DestinationApprover) {
               abort();
             } });
             signal.throwIfAborted();
-            const selected = addresses[0];
-            const result = await new Promise<FetchResult>((resolve, reject) => {
+            const send = (selected: Address) => new Promise<FetchResult>((resolve, reject) => {
                 const request = (url.protocol === 'https:' ? https : http).request({
                     protocol: url.protocol, hostname: selected.address, family: selected.family, port: url.port || (url.protocol === 'https:' ? 443 : 80), path: url.pathname + url.search,
                     method: options.method ?? 'GET', agent: false, signal,
@@ -108,6 +110,19 @@ export function createPinnedFetcher(approve: DestinationApprover) {
                 request.on('error', reject);
                 request.end();
             });
+            let result: FetchResult | undefined;
+            const tries = Math.min(addresses.length, MAX_ADDRESS_ATTEMPTS);
+            for (let index = 0; !result; index++) {
+                try {
+                    result = await send(addresses[index]);
+                }
+                catch (error) {
+                    // Every address was approved above, so trying the next one keeps the connection pinned to a checked address.
+                    if (index + 1 >= tries || signal.aborted || !CONNECT_FAILURES.has((error as NodeJS.ErrnoException).code ?? '')) {
+                      throw error;
+                    }
+                }
+            }
             if (![301, 302, 303, 307, 308].includes(result.status) || options.redirect === 'manual') {
               return result;
             }
