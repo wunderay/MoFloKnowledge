@@ -53,10 +53,12 @@ class DeflateDecoder extends Transform {
     override _flush(callback: TransformCallback) {
         let inner = this.inner;
         if (!inner) {
-            inner = this.start();
-            if (this.head.length) {
-                inner.write(this.head);
+            if (!this.head.length) {
+                callback();
+                return;
             }
+            inner = this.start();
+            inner.write(this.head);
         }
         inner.once('end', () => { callback(); });
         inner.end();
@@ -129,7 +131,10 @@ export function createPinnedFetcher(approve: DestinationApprover) {
                         return;
                     }
                     let decoded: Readable = response;
-                    const decoder = contentDecoder(response.headers['content-encoding']);
+                    // HEAD, 204 and 304 replies carry no content even when they name a coding (RFC 9110, sections 9.3.2 and 15.3.5);
+                    // a decoder fed nothing fails, so only a reply that can have a body is decoded.
+                    const bodiless = options.method === 'HEAD' || status === 204 || status === 304 || response.headers['content-length'] === '0';
+                    const decoder = bodiless ? undefined : contentDecoder(response.headers['content-encoding']);
                     if (decoder !== undefined) {
                         if (!decoder) {
                             response.destroy();

@@ -59,6 +59,17 @@ it('inflates deflate replies whether zlib-wrapped or raw', async () => {
     }
 });
 
+it('returns an empty body for HEAD, 204, 304 and zero-length replies that name a coding', async () => {
+    const head = await fetcher('http://example.com/head', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.body.length).toBe(0);
+    for (const [path, status] of [['/empty', 200], ['/no-content', 204], ['/not-modified', 304]] as const) {
+        const response = await fetcher(`http://example.com${path}`);
+        expect(response.status, path).toBe(status);
+        expect(response.body.length, path).toBe(0);
+    }
+});
+
 it('still refuses unknown codings and bounds decoded raw deflate', async () => {
     await expect(fetcher('http://example.com/compress')).rejects.toThrow('Unsupported response encoding');
     await expect(fetcher('http://example.com/bomb', { maxBytes: 64 * 1024 })).rejects.toThrow('budget');
