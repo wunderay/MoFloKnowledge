@@ -69,11 +69,11 @@ The frontier (`src/worker/crawl/frontier.ts`) holds the pages still to visit. It
 | 0 | everything else |
 | -1 | a link with a query string (`?tab=…`); only the first such variant of a path is kept, the rest are dropped |
 
-The limits are in `src/worker/crawl/budgets.ts`:
+The limits are read in `src/lib/config/crawl-limits.ts` (the `CRAWL_*` variables) and applied in `src/worker/crawl/budgets.ts`:
 
 | Limit | Value |
 |---|---|
-| Pages | 1-25 (default 10); counts pages actually captured, so a page refused by robots.txt does not use up the limit |
+| Pages | 1-25 (default 15); counts pages actually captured, so a page refused by robots.txt does not use up the limit |
 | Depth | 0-3 links from the starting page (default 2) |
 | Pages discovered | at most 200 |
 | Time per page | 15 s per fetch, 25 s per browser render |
