@@ -15,6 +15,7 @@ interface Rule {
 // Untrusted Crawl-delay is honoured as the gap between requests to a host, up to this cap; a larger value counts as the cap.
 export const MAX_CRAWL_DELAY_MS = 60_000;
 const MAX_ROBOTS_REDIRECTS = 5;
+const GROUP_MEMBER_KEYS = new Set(['allow', 'disallow', 'crawl-delay']);
 export function parseRobots(text: string): {
     rules: Rule[];
     delayMs: number;
@@ -42,7 +43,9 @@ export function parseRobots(text: string): {
             }
             group.agents.push(value.toLowerCase());
         }
-        else if (group) {
+        else if (group && GROUP_MEMBER_KEYS.has(key)) {
+            // Only group-member lines close a run of User-agent lines; other records such as Sitemap
+            // must not change how groups are read (RFC 9309, section 2.2.4).
             directives = true;
             if ((key === 'allow' || key === 'disallow') && value) {
                 if(value.length>2048 || groups.reduce((count,item)=>count+item.rules.length,0)>=1000) {

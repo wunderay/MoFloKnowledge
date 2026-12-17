@@ -19,3 +19,19 @@ it('accepts CR-only and mixed line endings', () => {
     }
     expect(robotsAllows('/d', mixed.rules)).toBe(true);
 });
+
+it('does not let a Sitemap or unknown line split a run of User-agent lines', () => {
+    const policy = parseRobots('User-agent: MoFloKnowledgeBot\nSitemap: https://example.com/sitemap.xml\nUser-agent: *\nDisallow: /private\n');
+    expect(robotsAllows('/private/page', policy.rules)).toBe(false);
+    const unknown = parseRobots('User-agent: mofloknowledgebot\nHost: example.com\nUser-agent: otherbot\nDisallow: /\n');
+    expect(robotsAllows('/about', unknown.rules)).toBe(false);
+});
+
+it('still starts a new group after a group-member line', () => {
+    const policy = parseRobots('User-agent: MoFloKnowledgeBot\nDisallow: /a\nSitemap: https://example.com/s.xml\nUser-agent: *\nDisallow: /\n');
+    expect(robotsAllows('/a', policy.rules)).toBe(false);
+    expect(robotsAllows('/b', policy.rules)).toBe(true);
+    const delayOnly = parseRobots('User-agent: MoFloKnowledgeBot\nCrawl-delay: 4\nUser-agent: *\nDisallow: /\n');
+    expect(robotsAllows('/b', delayOnly.rules)).toBe(true);
+    expect(delayOnly.delayMs).toBe(4000);
+});
